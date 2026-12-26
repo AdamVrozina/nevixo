@@ -1,6 +1,6 @@
 # Nevixo — STATUS (handoff)
 
-Last updated: 2026-07-13. Hub of original instant browser games (playnevixo.com).
+Last updated: 2026-12-26. Hub of original instant browser games (playnevixo.com).
 See CLAUDE.md for brand/roadmap rules. IDs below (GA4, Clarity, AdSense pub) are
 public identifiers embedded in the shipped HTML — not secrets. No passwords/tokens here.
 
@@ -34,14 +34,18 @@ portals/crazygames/flip/
 - Cloudflare fallback: **https://nevixo.adam-vrozina.workers.dev**
 
 ## Deploy
+- **Working copy**: Mac mini, Desktop folder `Nevixo` (moved Dec 2026).
 - **GitHub repo**: `AdamVrozina/nevixo` (public), branch `main`.
 - **Hosting**: Cloudflare **Workers** static assets (NOT Pages), project **nevixo**, connected via Git. Config in `wrangler.jsonc` (serves repo root, 404-page handling).
 - **Publish flow**: commit + push to `main` → Cloudflare auto-deploys in ~30–60s. No build step. Verify with a cache-busted curl (`?v=timestamp`) or hard-refresh (Cmd+Shift+R) since browsers cache the HTML.
 - **Domain**: playnevixo.com registered at czechia.com, nameservers moved to Cloudflare (`aitana`/`justin.ns.cloudflare.com`); www→root via a Cloudflare Page Rule.
 
 ## In progress / awaiting
-- **CrazyGames review**: FLIP submitted as **Full launch** (2026-07-12), in their QA. If they request changes, edit `portals/crazygames/flip/index.html` and re-upload (raw files, not zip). See memory `crazygames-flip-submission`.
-- **AdSense review**: Czech account, site in "Preparation". Once approved: place ONE manual display unit in homepage `.adslot` (do NOT enable Auto ads); finish payment/tax (W-8BEN, Czech bank/Wise) — US details were a placeholder, use real Czech info.
+- **TIPPING POINT** (active focus, NOT live, not in `GAMES`): `games/tipping/index.html`, prototype v0.4 (file dated 2026-07-16), Three.js from CDN (inline before any portal build). Keep it on branch `tipping-point`, not `main` (main auto-deploys to the public site). `tipping-point-koncept.md` still describes v0.1 / v0.2 plans.
+  - Checked 2026-12-26 in desktop + phone-size Chromium: loads, placing works, self-test 9/9. Not tested on real phones or Safari.
+  - 150 simulated games per simple bot: a pure centre strategy never got past shipment 2 (design goal met), but neither did two edge/counterweight bots. Possible difficulty spike at shipment 2; confirm with human play before tuning.
+- **CrazyGames**: FLIP was REJECTED for quality. Decision: no FLIP rework; raise the bar with a better new game (TIPPING POINT).
+- **AdSense review**: outcome not confirmed as of 2026-12-26 (last known: Czech account, site in "Preparation"). Once approved: place ONE manual display unit in homepage `.adslot` (do NOT enable Auto ads); finish payment/tax (W-8BEN, Czech bank/Wise) — US details were a placeholder, use real Czech info.
 
 ## Not built / deferred
 - Sprite/character shooter version of SWARM (owner wanted it; needs external art — parked).

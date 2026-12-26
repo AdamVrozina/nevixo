@@ -1,0 +1,1387 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>TIPPING POINT · Nevixo prototype v0.4</title>
+<!--
+  TIPPING POINT — internal prototype v0.4 (feel test, NOT on the homepage GAMES array).
+
+  Philosophy: "the port that never stops," now with two changes that kill the
+  dominant "stack it all dead centre" strategy:
+
+  A. LEVERAGE IS CURRENCY — score = weight x distance from the pivot. Centre
+     cells pay ~0; edges and corners pay real points. The shipment quota is
+     now measured in points, not item count, so hugging the centre is not just
+     boring, it's SLOW (see /tmp tuning notes: passive centre-first play needs
+     ~35 placements to fill a quota that smart edge play clears in ~22). A side
+     order each shipment ("3 on the LEFT/RIGHT third") pays a fat bonus for
+     using the far side of the board instead of just the low-risk middle.
+
+  B. WIND GUSTS — external force, always announced 3s ahead (arrow + text),
+     never a surprise. A gust is a velocity KICK to the pendulum, not an angle
+     jump; anchored items don't move. Centre-stacked weight has nothing to
+     lean on, so from shipment ~2 a gust alone tips a purely-centred board;
+     ANY counterweight on the correct side survives it. Strength grows
+     (decelerating) with shipments; from shipment 4, gusts occasionally come
+     in quick pairs from different sides.
+
+  Conflict, sharpened: the safe centre no longer pays or protects. Every
+  placement asks "how much leverage am I willing to risk, and which side do
+  I need weight on before the next gust hits?"
+
+  Deliberately EXCLUDED in v0.4: depth of field, bloom, film grain, grass,
+  cosmetic themes, sound, ads, GA4, share. One exception: a best-score is
+  persisted to localStorage (nothing else is saved) — a score-chasing
+  prototype needs something of your own to beat.
+
+  Only external dependency: Three.js (ES module from CDN). Vendor/inline before any
+  portal submission per Nevixo's self-contained rule.
+-->
+<script type="importmap">
+{ "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
+</script>
+<style>
+  :root{
+    --ink:#F2F2F5; --bg:#0E0F13; --panel:#15171D; --line:#23262E;
+    --muted:#8A8F9C; --teal:#2BE4C6; --violet:#8B7CFF; --gold:#FFC24B; --danger:#FF5C5C;
+  }
+  *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent;
+    -webkit-user-select:none;user-select:none}
+  html,body{height:100%;overflow:hidden}
+  body{
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+    background:var(--bg); color:var(--ink); overscroll-behavior:none; touch-action:none;
+  }
+  #scene{position:fixed;inset:0;display:block;width:100%;height:100%}
+
+  /* ---- HUD (all overlay, canvas-sized) ---- */
+  .hud{position:fixed;left:0;right:0;pointer-events:none;z-index:2}
+  .top{top:0;padding:calc(env(safe-area-inset-top) + 12px) 14px 0}
+  .toprow{display:flex;align-items:center;gap:12px;max-width:720px;margin:0 auto}
+  .brand{font-size:13px;font-weight:600;letter-spacing:2.5px;color:var(--ink)}
+  .brand small{display:block;font-size:9px;letter-spacing:1.5px;color:var(--muted);font-weight:500}
+  .score{margin-left:auto;text-align:right}
+  .score b{font-size:24px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1}
+  .score span{font-size:11px;color:var(--muted)}
+  .best{font-size:10px;color:var(--muted);text-align:right;text-transform:uppercase;letter-spacing:.5px;
+    font-variant-numeric:tabular-nums}
+  .shipment{font-size:11px;color:var(--muted);text-align:right;font-variant-numeric:tabular-nums}
+  .sideOrder{font-size:11px;color:var(--teal);text-align:right;margin-top:2px}
+
+  /* ---- Floating score pop (spawned per placement) ---- */
+  .scorePop{position:fixed;z-index:4;pointer-events:none;font-weight:800;font-size:18px;
+    font-variant-numeric:tabular-nums;text-shadow:0 2px 10px rgba(0,0,0,.55)}
+
+  /* ---- Preview readout (hold / hover) ---- */
+  .previewLabel{position:fixed;z-index:4;pointer-events:none;transform:translate(-50%,-100%);
+    background:rgba(21,23,29,.92);border:1px solid var(--line);border-radius:8px;
+    padding:4px 9px;font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap;
+    display:none;color:var(--ink)}
+
+  /* ---- Wind gust announcement ---- */
+  .gustBanner{position:fixed;left:50%;top:22%;transform:translate(-50%,-50%);z-index:4;
+    text-align:center;pointer-events:none;opacity:0;transition:opacity .2s}
+  .gustBanner.show{opacity:1}
+  .gustText{font-size:22px;font-weight:800;letter-spacing:1.5px;color:var(--danger);
+    text-shadow:0 2px 20px rgba(255,92,92,.6)}
+  .gustCountdown{font-size:14px;color:var(--muted);margin-top:3px;font-variant-numeric:tabular-nums}
+  .gustArrows{position:fixed;inset:0;pointer-events:none;z-index:3}
+  .gustArrow{position:absolute;font-size:46px;line-height:1;color:var(--danger);
+    text-shadow:0 0 20px rgba(255,92,92,.7);animation:gustPulse .55s ease-in-out infinite}
+  .gustArrow.left{left:10px;top:50%;transform:translateY(-50%)}
+  .gustArrow.right{right:10px;top:50%;transform:translateY(-50%)}
+  .gustArrow.front{bottom:112px;left:50%;transform:translateX(-50%)}
+  .gustArrow.back{top:66px;left:50%;transform:translateX(-50%)}
+  @keyframes gustPulse{0%,100%{opacity:.5}50%{opacity:1}}
+
+  /* ---- Tilt meter ---- */
+  .meter{max-width:720px;margin:10px auto 0;display:flex;align-items:center;gap:10px}
+  .meter .track{flex:1;height:6px;border-radius:3px;position:relative;overflow:hidden;
+    background:linear-gradient(90deg,
+      var(--teal) 0%, var(--teal) 53%, var(--gold) 53%, var(--gold) 100%);
+    opacity:.32}
+  .meter .fill{position:absolute;inset:0 auto 0 0;width:0%;background:rgba(255,255,255,.9);
+    mix-blend-mode:overlay}
+  .meter .needle{position:absolute;top:-3px;width:2px;height:12px;background:var(--ink);
+    border-radius:1px;left:0;transition:left .06s linear}
+  .meter .deg{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;width:40px;text-align:right}
+  .badge{position:fixed;left:50%;top:34%;transform:translate(-50%,-50%);
+    font-size:20px;font-weight:700;letter-spacing:1px;color:var(--teal);opacity:0;
+    text-shadow:0 2px 20px rgba(43,228,198,.5);pointer-events:none;z-index:3}
+
+  /* ---- Tray (queue of up to 3 items, fed by the conveyor) ---- */
+  .tray{position:fixed;left:0;right:0;bottom:0;z-index:2;
+    padding:0 14px calc(env(safe-area-inset-bottom) + 16px);pointer-events:none}
+  .hint{max-width:720px;margin:0 auto 8px;text-align:center;font-size:11px;color:var(--muted)}
+  .slots{max-width:720px;margin:0 auto;display:flex;gap:10px;pointer-events:auto}
+  .slot{flex:1;background:var(--panel);border:1.5px solid var(--line);border-radius:14px;
+    padding:12px 8px 10px;display:flex;flex-direction:column;align-items:center;gap:7px;
+    cursor:pointer;transition:border-color .15s, transform .1s, opacity .2s;position:relative}
+  .slot:active{transform:scale(.97)}
+  .slot.sel{border-color:var(--ink)}
+  .slot.empty{opacity:.4;pointer-events:none}
+  .slot.warn{border-color:var(--danger);animation:warnPulse .5s ease-in-out infinite}
+  @keyframes warnPulse{
+    0%,100%{box-shadow:0 0 0 0 rgba(255,92,92,.55)}
+    50%{box-shadow:0 0 0 7px rgba(255,92,92,0)}
+  }
+  .slot .chip{width:34px;height:34px;border-radius:9px;box-shadow:inset 0 0 0 1px rgba(255,255,255,.15)}
+  .slot .w{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+  .slot .w b{color:var(--ink);font-size:15px}
+  .slot .k{position:absolute;top:6px;left:8px;font-size:10px;color:var(--muted)}
+  .slot .arrive{position:absolute;left:10px;right:10px;bottom:6px;height:3px;border-radius:2px;
+    background:var(--line);overflow:hidden}
+  .slot .arrive i{display:block;height:100%;width:0%;background:var(--muted)}
+
+  /* ---- Game over ---- */
+  .over{position:fixed;inset:0;z-index:5;background:rgba(14,15,19,.82);backdrop-filter:blur(6px);
+    display:none;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:24px}
+  .over.show{display:flex}
+  .over h2{font-size:26px;font-weight:700;letter-spacing:1px}
+  .over .sub{font-size:13px;color:var(--muted);margin-bottom:14px}
+  .over .stats{display:flex;flex-wrap:wrap;justify-content:center;gap:14px 20px;margin-bottom:22px}
+  .over .stat{text-align:center}
+  .over .stat b{display:block;font-size:22px;font-weight:700;font-variant-numeric:tabular-nums}
+  .over .stat span{font-size:11px;color:var(--muted)}
+  .over button{pointer-events:auto;background:var(--teal);color:#062;border:none;
+    padding:13px 30px;border-radius:12px;font-size:15px;font-weight:700;cursor:pointer}
+  .over button:active{transform:scale(.97)}
+</style>
+</head>
+<body>
+<canvas id="scene"></canvas>
+
+<div class="hud top">
+  <div class="toprow">
+    <div class="brand">TIPPING POINT<small>NEVIXO · PROTOTYPE v0.4</small></div>
+    <div class="score"><b id="scoreVal">0</b> <span>score</span>
+      <div class="best" id="bestVal">best 0</div>
+      <div class="shipment" id="shipmentVal">Shipment 1 · 0/500 ⭐</div>
+      <div class="sideOrder" id="sideOrderVal" style="display:none"></div>
+    </div>
+  </div>
+  <div class="meter">
+    <div class="track"><div class="fill" id="meterFill"></div><div class="needle" id="meterNeedle"></div></div>
+    <div class="deg" id="degVal">0°</div>
+  </div>
+</div>
+
+<div class="badge" id="badge"></div>
+<div class="previewLabel" id="previewLabel"></div>
+
+<div class="gustBanner" id="gustBanner">
+  <div class="gustText" id="gustText">WIND LEFT!</div>
+  <div class="gustCountdown" id="gustCountdown">3.0s</div>
+</div>
+<div class="gustArrows" id="gustArrows"></div>
+
+<div class="tray">
+  <div class="hint" id="hint">Pick an item, then tap a grid cell. Match the zone colour to anchor it.</div>
+  <div class="slots" id="slots"></div>
+</div>
+
+<div class="over" id="over">
+  <h2 id="overTitle">Tipping point</h2>
+  <div class="sub" id="overSub">Greed got the better of you.</div>
+  <div class="stats">
+    <div class="stat"><b id="stItems">0</b><span>shipment reached</span></div>
+    <div class="stat"><b id="stTilt">0°</b><span>max tilt survived</span></div>
+    <div class="stat"><b id="stCombo">0</b><span>anchored</span></div>
+    <div class="stat"><b id="stGusts">0</b><span>gusts survived</span></div>
+  </div>
+  <div class="sub" style="margin:-14px 0 4px">Final score <b id="stScore" style="color:var(--ink)">0</b></div>
+  <div class="sub" id="stBest" style="margin:0 0 18px">best 0</div>
+  <button id="again">Play again</button>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+
+/* ==================================================================
+   TUNING CONSTANTS  (the "ladicí konstanty" from the brief)
+   ================================================================== */
+const CFG = {
+  GRID: 7,                 // 7x7 board -> true centre cell at index 3
+  BASE_MASS: 8,            // virtual board self-mass at centre: early moves forgiving,
+                           //   late game tense as accumulated weight dwarfs it
+  DEG_PER_CELL: 12,        // tilt target(deg) = centre-of-mass offset(cells) * this
+  MAX_ANGLE: 30,           // hard cap for the tilt target fed into the pendulum
+  T_PERFECT: 3,            // < 3deg  -> "perfect balance" window
+  T_SLIP: 8,               // 8-15deg -> unanchored items slide to the low edge
+  T_TIP: 15,               // > 15deg -> tipping point, board flips over
+  PERFECT_HOLD: 10,        // seconds under T_PERFECT to earn the bonus
+  PERFECT_BONUS: 200,
+  SLIP_SPEED: 0.55,        // cells/sec per degree over T_SLIP
+  SLIP_MAX: 3.45,          // max |offset| in cells before an item rests at the edge
+
+  // Houpání — the board is a damped pendulum, not an instant lerp to target.
+  // Each placement/removal is an impulse; the board is still "returning" from
+  // your last move when you make the next one, and it never sits perfectly still.
+  PEND_STIFFNESS: 22,      // spring pull toward the CoM target angle (rad-like, per axis)
+  PEND_DAMPING: 3.6,       // velocity damping — lower = more visible overshoot/wobble
+  IMPULSE_PER_WEIGHT: 3.2, // angular velocity kick per unit weight, scaled by offset from centre
+  MICRO_JITTER: 0.5,       // deg/s^2 of ambient random torque — board never fully rests
+
+  // Dopravník — the outer clock. Items arrive whether you're ready or not.
+  CONVEYOR_START: 4,       // seconds between arrivals at shipment 1 (sped up by a third)
+  CONVEYOR_MIN: 1.5,       // fastest the conveyor can get (sped up by a third)
+  CONVEYOR_SPEEDUP: 0.88,  // interval *= this after each completed shipment
+  QUEUE_CAP: 3,            // tray holds at most 3 items at once
+  WARN_TIME: 1.1,          // seconds the oldest item flashes before it force-drops
+
+  // Zásilky — the visible goal, now measured in LEVERAGE POINTS, not item count.
+  SHIPMENT_START_QUOTA: 500,
+  SHIPMENT_QUOTA_GROWTH: 150,
+  SHIPMENT_BONUS_BASE: 500,
+  SHIPMENT_BONUS_PER_N: 100,
+  ITEM_WEIGHT_BASE: 5,     // max weight roll grows with shipment number
+  ITEM_WEIGHT_GROWTH: 0.6,
+
+  // Páka je měna — score = round(weight * distance-from-pivot * this). Centre
+  // (distance 0) pays 0; edges/corners pay real points. Tuned so a passive
+  // "always pick the safest/most central free cell" player needs ~35
+  // placements to fill one quota, while deliberate edge play needs ~22.
+  LEVERAGE_MULT: 1,
+
+  // Boční objednávka — one per shipment: place N items on the announced
+  // third of the board (left or right) for a fat quota bonus. Missing it
+  // costs nothing except the speed-up.
+  SIDE_ORDER_TARGET: 3,
+  SIDE_ORDER_BONUS: 150,
+
+  // Poryvy — external force, always announced. A gust is a velocity KICK to
+  // the pendulum (added to angular velocity), never an instant angle jump.
+  GUST_WARN_TIME: 3,           // seconds of advance notice — non-negotiable
+  GUST_INTERVAL_START: 10,     // seconds between gusts at shipment 1
+  GUST_INTERVAL_MIN: 5,
+  GUST_INTERVAL_SHRINK: 0.92,  // interval *= this after each completed shipment
+  GUST_BASE: 60,               // impulse strength (deg/s) at shipment 1 — mild, survivable flat
+  GUST_GROWTH: 95,             // strength saturates toward BASE+GROWTH (~155) as shipments rise —
+  GUST_RATE: 1.8,              //   a flat/centred board tips from shipment 2 on, but the ceiling
+                                //   stays low enough that a real multi-item counterweight (not
+                                //   one absurd single item) still survives it at shipment 4+
+  DOUBLE_GUST_FROM_SHIPMENT: 4,
+  DOUBLE_GUST_CHANCE: 0.35,
+  DOUBLE_GUST_GAP: 1.1,        // seconds between the two impulses of a double gust
+  GUST_FAIRNESS_MARGIN: 6,     // extra degrees of safety margin required in the offer
+                                //   while a gust is pending, so a counter is always possible
+
+  // Zóny — rare rescue, not a carpet. Max one active at a time.
+  ZONE_SIZE: 3,            // cells per zone
+  ZONE_RESPAWN_DELAY: 2.2, // seconds after a zone resolves before a new one appears
+  ZONE_CLEAR_BONUS: 260,
+  ZONE_CHAIN_WINDOW: 3,    // seconds between zone clears to count as a chain
+  ZONE_CHAIN_BONUS: 300,
+};
+const COLORS = {
+  teal:   { hex:0x2BE4C6, css:'#2BE4C6' },
+  violet: { hex:0x8B7CFF, css:'#8B7CFF' },
+  gold:   { hex:0xFFC24B, css:'#FFC24B' },
+};
+const COLOR_KEYS = ['teal','violet','gold'];
+const G = CFG.GRID, C = (G-1)/2;            // centre index (3 for 7x7)
+const CELL = 1;                             // world size of one cell
+const BOARD = G * CELL;                     // board footprint
+const PIVOT_Y = 3;                          // board sits this high on the pedestal
+const THIRD = Math.ceil(G/3);               // board split into left/middle/right thirds
+const LEFT_MAX = THIRD-1, RIGHT_MIN = G-THIRD;
+
+const WIND_DIRS = [
+  { name:'LEFT',  x:-1, z:0,  glyph:'←', css:'left'  },
+  { name:'RIGHT', x:1,  z:0,  glyph:'→', css:'right' },
+  { name:'FRONT', x:0,  z:-1, glyph:'↓', css:'front' },
+  { name:'BACK',  x:0,  z:1,  glyph:'↑', css:'back'  },
+];
+
+/* ==================================================================
+   PURE MODEL  — deterministic, testable. No physics engine.
+   Centre of mass & torque are computed exactly; slipping and the
+   pendulum dynamics are controlled behaviour layered on top.
+   ================================================================== */
+
+// offset (in cells) of a grid index from the centre
+const off = (idx) => idx - C;
+
+// Compute centre-of-mass offset (in cells) and the resulting tilt magnitude.
+// `items` = array of {gx,gz,w,slipX,slipZ,anchored}. `extra` optional hypothetical item.
+function computeTilt(items, extra){
+  let sx=0, sz=0, W=0;
+  const acc = (it)=>{
+    const ox = off(it.gx) + (it.slipX||0);
+    const oz = off(it.gz) + (it.slipZ||0);
+    sx += it.w*ox; sz += it.w*oz; W += it.w;
+  };
+  for(const it of items) acc(it);
+  if(extra) acc(extra);
+  const denom = W + CFG.BASE_MASS;         // BASE_MASS sits at the centre (offset 0)
+  const cx = sx/denom, cz = sz/denom;      // CoM offset in cells
+  const mag = Math.hypot(cx, cz);
+  const angle = Math.min(mag * CFG.DEG_PER_CELL, CFG.MAX_ANGLE);
+  return { cx, cz, mag, angle };
+}
+
+/* ==================================================================
+   STATE
+   ================================================================== */
+let state, board, tiles, itemMeshes, ghost, selected, running;
+let boardGroup, raycaster, pointer;
+let clock;
+
+// Best score — the one deliberate exception to "no save": the whole point of
+// a score-driven prototype is having something of your own to beat.
+const BEST_KEY = 'tp_best_score_v04';
+let bestScore = +(localStorage.getItem(BEST_KEY) || 0);
+
+function newState(){
+  return {
+    cells: Array.from({length:G},()=>Array(G).fill(null)), // grid occupancy
+    items: [],              // placed items still resting on the board (model)
+    zoneGrid: Array.from({length:G},()=>Array(G).fill(null)),
+    zone: null,              // { color, cells:[{gx,gz,filled,occupied}] } | null
+    zoneRespawnT: 0,
+
+    score: 0,
+    placed: 0,
+    anchors: 0,              // lifetime count of on-zone (anchored) placements
+
+    shipmentN: 1,
+    shipmentQuota: CFG.SHIPMENT_START_QUOTA,   // now in leverage points, not item count
+    shipmentProgress: 0,
+
+    sideOrder: null,          // { side:'left'|'right', progress, target } | null
+
+    queue: [],                // up to QUEUE_CAP offered items, fed by the conveyor
+    incoming: null,           // item waiting to enter a full queue
+    pendingDrop: null,        // { t } while the oldest queue item is flashing before auto-drop
+    conveyorT: 0,
+    conveyorInterval: CFG.CONVEYOR_START,
+
+    gust: null,               // { dirs:[dir,(dir2)], t, fired1, fired2 } while announced/firing
+    gustCycleT: 0,
+    gustInterval: CFG.GUST_INTERVAL_START,
+    gustsSurvived: 0,
+
+    lastZoneClearAt: null,
+
+    // pendulum tilt state (degrees, per horizontal axis)
+    angleX: 0, angleZ: 0, velX: 0, velZ: 0,
+    tiltMag: 0, tiltDirX: 0, tiltDirZ: 0,
+    maxTilt: 0,
+    perfAccum: 0,
+
+    phase: 'play',           // 'play' | 'falling' | 'over'
+    fallT: 0,
+    flying: [],              // items mid crane-removal animation
+  };
+}
+
+/* ==================================================================
+   THREE.JS SCENE
+   ================================================================== */
+const canvas = document.getElementById('scene');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias:true, alpha:false });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0E0F13);
+
+// Fixed 3/4 isometric camera. Ortho keeps the "fill the width" framing simple.
+// On narrow/portrait screens the camera steepens toward top-down (see resize()) —
+// the board's fixed-angle footprint is much wider than tall, so a truly fixed
+// elevation left huge dead space above/below it on a phone; steepening keeps the
+// isometric read while roughly doubling how much of a tall screen the board uses.
+const CAM_DIST = Math.hypot(6.2, 7.4, 8.2);
+const CAM_AZIMUTH = Math.atan2(8.2, 6.2);
+const CAM_ELEV_LANDSCAPE = Math.atan2(7.4, Math.hypot(6.2, 8.2));  // ~35.7°, the original feel
+const CAM_ELEV_PORTRAIT = 60 * Math.PI/180;                        // steeper, for narrow screens
+const camera = new THREE.OrthographicCamera(-1,1,1,-1,0.1,100);
+camera.position.set(6.2, 7.4, 8.2);
+camera.lookAt(0, PIVOT_Y-0.3, 0);
+
+function buildLights(){
+  scene.add(new THREE.AmbientLight(0x223047, 0.5));           // faint fill
+  // main spotlight from above — the board is the brightest place on stage
+  const key = new THREE.SpotLight(0xffffff, 90, 40, Math.PI/5, 0.5, 1.4);
+  key.position.set(0.5, 16, 2.5);
+  key.target.position.set(0, PIVOT_Y, 0);
+  scene.add(key, key.target);
+  // teal underglow at the pedestal base
+  const under = new THREE.PointLight(COLORS.teal.hex, 18, 10, 2);
+  under.position.set(0, PIVOT_Y-2.2, 0);
+  scene.add(under);
+  // violet rim from behind, catching the top edges
+  const rim = new THREE.DirectionalLight(COLORS.violet.hex, 1.6);
+  rim.position.set(-5, 6, -6);
+  scene.add(rim);
+}
+
+function buildStage(){
+  // pedestal (fixed — does not tilt)
+  const ped = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.9, 1.25, PIVOT_Y, 24),
+    new THREE.MeshStandardMaterial({ color:0x15171D, roughness:0.6, metalness:0.2 })
+  );
+  ped.position.y = PIVOT_Y/2;
+  scene.add(ped);
+  // teal seam ring where board meets pedestal
+  const ring = new THREE.Mesh(
+    new THREE.TorusGeometry(0.92, 0.045, 8, 40),
+    new THREE.MeshStandardMaterial({ color:COLORS.teal.hex, emissive:COLORS.teal.hex, emissiveIntensity:0.9 })
+  );
+  ring.rotation.x = Math.PI/2; ring.position.y = PIVOT_Y-0.05;
+  scene.add(ring);
+
+  // board group — everything here tilts around the pedestal top
+  boardGroup = new THREE.Group();
+  boardGroup.position.y = PIVOT_Y;
+  scene.add(boardGroup);
+
+  const plate = new THREE.Mesh(
+    new THREE.BoxGeometry(BOARD, 0.4, BOARD),
+    new THREE.MeshStandardMaterial({ color:0x15171D, roughness:0.45, metalness:0.35 })
+  );
+  boardGroup.add(plate);
+
+  // grid tiles (one mesh per cell; recoloured whenever the zone moves)
+  tiles = [];
+  const tileGeo = new THREE.PlaneGeometry(CELL*0.9, CELL*0.9);
+  for(let gx=0; gx<G; gx++){
+    tiles[gx]=[];
+    for(let gz=0; gz<G; gz++){
+      const m = new THREE.Mesh(tileGeo, new THREE.MeshStandardMaterial({
+        color:0x1c1f27, roughness:0.8, metalness:0.1,
+        emissive:0x000000, emissiveIntensity:0.5, transparent:true, opacity:0.95
+      }));
+      m.rotation.x = -Math.PI/2;
+      m.position.set(off(gx)*CELL, 0.201, off(gz)*CELL);
+      boardGroup.add(m);
+      tiles[gx][gz] = m;
+    }
+  }
+
+  // invisible plane used for cell picking (tilts with the board)
+  const pick = new THREE.Mesh(
+    new THREE.PlaneGeometry(BOARD, BOARD),
+    new THREE.MeshBasicMaterial({ visible:false })
+  );
+  pick.rotation.x = -Math.PI/2; pick.position.y = 0.21; pick.name='pick';
+  boardGroup.add(pick);
+  board = { pick };
+
+  // ghost preview of where the selected item would land
+  ghost = new THREE.Mesh(
+    new THREE.BoxGeometry(1,1,1),
+    new THREE.MeshStandardMaterial({ color:0xffffff, transparent:true, opacity:0.25, emissive:0xffffff, emissiveIntensity:0.15 })
+  );
+  ghost.visible = false;
+  boardGroup.add(ghost);
+
+  itemMeshes = [];
+}
+
+/* ==================================================================
+   ZONES  — rare rescue, not a carpet. At most one active zone: a small
+   cluster of same-colour cells, biased toward an edge. Filling all its
+   cells with matching colour cranes it away for a big bonus and a
+   swing of the board (impulse) in the other direction. Filling it with
+   the WRONG colour anywhere permanently blocks that cell, so a zone
+   can also expire unclaimed rather than soft-locking forever.
+   ================================================================== */
+function edgeBiasScore(gx, gz){
+  const dx = Math.min(gx, G-1-gx), dz = Math.min(gz, G-1-gz);
+  return Math.min(dx, dz);          // 0 = touches an edge, higher = more central
+}
+
+function rebuildZoneGrid(){
+  state.zoneGrid = Array.from({length:G},()=>Array(G).fill(null));
+  if(state.zone){
+    for(const c of state.zone.cells) state.zoneGrid[c.gx][c.gz] = state.zone.color;
+  }
+  paintTiles();
+}
+
+function paintTiles(){
+  for(let gx=0; gx<G; gx++) for(let gz=0; gz<G; gz++){
+    const z = state.zoneGrid[gx][gz];
+    const m = tiles[gx][gz].material;
+    if(z){
+      m.color.setHex(COLORS[z].hex);
+      m.emissive.setHex(COLORS[z].hex);
+      m.emissiveIntensity = 0.35;
+      m.opacity = 0.32;
+    }else{
+      m.color.setHex(0x1c1f27);
+      m.emissive.setHex(0x000000);
+      m.opacity = 0.95;
+    }
+  }
+}
+
+function spawnZone(){
+  state.zoneRespawnT = 0;
+  const free = [];
+  for(let gx=0; gx<G; gx++) for(let gz=0; gz<G; gz++) if(!state.cells[gx][gz]) free.push([gx,gz]);
+  if(!free.length){ state.zone = null; rebuildZoneGrid(); return; }
+
+  // anchor near an edge, then grow a COMPACT cluster (not scattered cells) —
+  // "one zone, one place" so it reads as a single reachable spot on the board
+  free.sort((a,b)=> (edgeBiasScore(a[0],a[1])-edgeBiasScore(b[0],b[1])) + (Math.random()-0.5)*0.6);
+  const size = Math.min(CFG.ZONE_SIZE, free.length);
+  const cluster = [free[0]];
+  const remaining = free.slice(1);
+  while(cluster.length<size && remaining.length){
+    let bestIdx=0, bestDist=Infinity;
+    for(let i=0;i<remaining.length;i++){
+      let d = Infinity;
+      for(const c of cluster) d = Math.min(d, Math.abs(remaining[i][0]-c[0])+Math.abs(remaining[i][1]-c[1]));
+      if(d<bestDist){ bestDist=d; bestIdx=i; }
+    }
+    cluster.push(remaining[bestIdx]);
+    remaining.splice(bestIdx,1);
+  }
+
+  const color = COLOR_KEYS[Math.floor(Math.random()*3)];
+  state.zone = {
+    color,
+    cells: cluster.map(([gx,gz])=>({ gx, gz, filled:false, occupied:false })),
+  };
+  rebuildZoneGrid();
+}
+
+function expireZone(){
+  state.zone = null;
+  rebuildZoneGrid();
+}
+
+function clearZone(){
+  const cellsSet = new Set(state.zone.cells.map(c=>`${c.gx},${c.gz}`));
+  const removed = [];
+  for(let i=state.items.length-1;i>=0;i--){
+    const it = state.items[i];
+    if(cellsSet.has(`${it.gx},${it.gz}`)){
+      removed.push(it);
+      state.items.splice(i,1);
+      state.cells[it.gx][it.gz] = null;
+    }
+  }
+  let bonus = CFG.ZONE_CLEAR_BONUS;
+  for(const it of removed){
+    bonus += it.w*10;
+    craneAway(it);
+    applyImpulse(off(it.gx), off(it.gz), it.w, -1);   // swing the deck the other way
+  }
+  const now = performance.now()/1000;
+  if(state.lastZoneClearAt!=null && (now-state.lastZoneClearAt) <= CFG.ZONE_CHAIN_WINDOW){
+    bonus += CFG.ZONE_CHAIN_BONUS;
+    flashBadge('chain clear +'+CFG.ZONE_CHAIN_BONUS, COLORS.gold.css);
+  }
+  state.lastZoneClearAt = now;
+  state.score += bonus;
+  flashBadge('zone cleared +'+bonus, COLORS[state.zone.color].css);
+  state.zone = null;
+  rebuildZoneGrid();
+  updateHUD();
+}
+
+/* ==================================================================
+   SIDE ORDERS  — one per shipment: place N items on the announced third
+   of the board (left or right) for a fat quota bonus. A translucent
+   overlay panel (tilts with the board) marks the target third.
+   ================================================================== */
+function thirdOf(gx){
+  if(gx<=LEFT_MAX) return 'left';
+  if(gx>=RIGHT_MIN) return 'right';
+  return 'middle';
+}
+
+let sideOrderMesh = null;
+function updateSideOrderVisual(){
+  if(sideOrderMesh){
+    boardGroup.remove(sideOrderMesh);
+    sideOrderMesh.geometry.dispose();
+    sideOrderMesh.material.dispose();
+    sideOrderMesh = null;
+  }
+  if(!state.sideOrder) return;
+  const range = state.sideOrder.side==='left' ? [0, LEFT_MAX] : [RIGHT_MIN, G-1];
+  const width = (range[1]-range[0]+1) * CELL;
+  const centreGx = (range[0]+range[1]) / 2;
+  sideOrderMesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(width, BOARD),
+    new THREE.MeshBasicMaterial({ color:0xffffff, transparent:true, opacity:0.1, side:THREE.DoubleSide })
+  );
+  sideOrderMesh.rotation.x = -Math.PI/2;
+  sideOrderMesh.position.set(off(centreGx)*CELL, 0.23, 0);
+  boardGroup.add(sideOrderMesh);
+}
+
+function newSideOrder(){
+  const side = Math.random()<0.5 ? 'left' : 'right';
+  state.sideOrder = { side, progress:0, target:CFG.SIDE_ORDER_TARGET };
+  updateSideOrderVisual();
+}
+
+/* ==================================================================
+   FAIRNESS  — every offered item must have at least one placement that
+   keeps the board out of the tipping zone. Also used to pick where a
+   conveyor-overflow item auto-drops (random AMONG the safe cells).
+   ================================================================== */
+function scanFreeCells(w){
+  const cells = [];
+  let best = null, bestAngle = Infinity;
+  for(let gx=0; gx<G; gx++) for(let gz=0; gz<G; gz++){
+    if(state.cells[gx][gz]) continue;
+    const a = computeTilt(state.items, {gx,gz,w}).angle;
+    cells.push({ gx, gz, angle:a });
+    if(a<bestAngle){ bestAngle=a; best={gx,gz,angle:a}; }
+  }
+  return { cells, best };
+}
+function bestPlacementAngle(w){
+  return scanFreeCells(w).best?.angle ?? Infinity;
+}
+function pickAutoDropCell(w){
+  const { cells, best } = scanFreeCells(w);
+  const safe = cells.filter(c=>c.angle < CFG.T_TIP);
+  if(safe.length) return safe[Math.floor(Math.random()*safe.length)];
+  return best;   // no fully-safe cell exists (board nearly saturated) — least-bad option
+}
+
+function makeItem(){
+  const maxW = Math.max(1, Math.round(CFG.ITEM_WEIGHT_BASE + state.shipmentN*CFG.ITEM_WEIGHT_GROWTH));
+  let w = 1 + Math.floor(Math.random()*maxW);
+  // Fairness guard: shave weight down until a safe cell exists.
+  while(w>1 && bestPlacementAngle(w) > CFG.T_TIP-2) w--;
+  const color = COLOR_KEYS[Math.floor(Math.random()*3)];
+  return { w, color };
+}
+
+/* ==================================================================
+   CONVEYOR  — the outer clock. New items arrive on their own schedule;
+   the queue holds at most QUEUE_CAP. If one wants in and there's no
+   room, the oldest flashes a warning, then force-drops onto a safe
+   cell — unless the player frees a slot themselves in time.
+   ================================================================== */
+function updateConveyor(dt){
+  if(state.phase!=='play') return;
+
+  if(state.incoming){
+    if(state.queue.length < CFG.QUEUE_CAP){
+      state.queue.push(state.incoming);
+      state.incoming = null; state.pendingDrop = null;
+      if(selected<0) selected = state.queue.length-1;
+      renderQueueUI();
+      return;
+    }
+    state.pendingDrop.t += dt;
+    if(state.pendingDrop.t >= CFG.WARN_TIME){
+      autoDropOldest();
+      state.queue.push(state.incoming);
+      state.incoming = null; state.pendingDrop = null;
+      if(selected<0) selected = state.queue.length-1;
+      renderQueueUI();
+    }
+    return;
+  }
+
+  state.conveyorT += dt;
+  if(state.conveyorT >= state.conveyorInterval){
+    state.conveyorT = 0;
+    const item = makeItem();
+    if(state.queue.length < CFG.QUEUE_CAP){
+      state.queue.push(item);
+      if(selected<0) selected = state.queue.length-1;
+    }else{
+      state.incoming = item;
+      state.pendingDrop = { t:0 };
+    }
+    renderQueueUI();
+  }
+}
+
+function autoDropOldest(){
+  const it = state.queue.shift();
+  if(it){
+    const spot = pickAutoDropCell(it.w);
+    if(spot) commitPlacement(spot.gx, spot.gz, it);
+  }
+  if(selected>=state.queue.length) selected = state.queue.length? 0 : -1;
+}
+
+/* ==================================================================
+   LEVERAGE SCORING  — points = weight x distance from the pivot axis.
+   Centre pays ~0; edges and corners pay real points. Pure/deterministic.
+   ================================================================== */
+function leveragePoints(gx, gz, w){
+  const dist = Math.hypot(off(gx), off(gz));
+  return Math.round(w * dist * CFG.LEVERAGE_MULT);
+}
+
+// Project a grid cell to CSS screen coordinates using the board's CURRENT
+// (possibly tilted) transform — used for floating score labels and the
+// hold-to-preview readout.
+function screenPosFor(gx, gz, y){
+  const local = new THREE.Vector3(off(gx)*CELL, y ?? 0.6, off(gz)*CELL);
+  const world = boardGroup.localToWorld(local.clone());
+  const ndc = world.clone().project(camera);
+  const r = canvas.getBoundingClientRect();
+  return { x:(ndc.x*0.5+0.5)*r.width+r.left, y:(-ndc.y*0.5+0.5)*r.height+r.top };
+}
+
+function spawnScorePop(gx, gz, text, color){
+  const p = screenPosFor(gx, gz);
+  const el = document.createElement('div');
+  el.className = 'scorePop';
+  el.style.left = p.x+'px'; el.style.top = p.y+'px';
+  el.style.color = color;
+  el.textContent = text;
+  document.body.appendChild(el);
+  const anim = el.animate([
+    { opacity:0, transform:'translate(-50%,-40%) scale(0.8)' },
+    { opacity:1, transform:'translate(-50%,-75%) scale(1.05)', offset:0.25 },
+    { opacity:0, transform:'translate(-50%,-140%) scale(1)' },
+  ], { duration:900, easing:'ease-out' });
+  anim.onfinish = () => el.remove();
+}
+
+/* ==================================================================
+   PLACEMENT
+   ================================================================== */
+function itemMesh(w, colorKey){
+  const s = 0.55 + w*0.11;                          // footprint grows with weight
+  const h = 0.35 + w*0.20;                           // height too
+  const mesh = new THREE.Mesh(
+    new THREE.BoxGeometry(s, h, s),
+    new THREE.MeshStandardMaterial({
+      color:COLORS[colorKey].hex, roughness:0.35, metalness:0.4,
+      emissive:COLORS[colorKey].hex, emissiveIntensity:0.12
+    })
+  );
+  mesh.userData.h = h;
+  return mesh;
+}
+
+function placeAt(gx, gz){
+  if(state.phase!=='play') return;
+  if(selected<0 || !state.queue[selected]) return;
+  if(gx<0||gx>=G||gz<0||gz>=G) return;
+  if(state.cells[gx][gz]) return;
+
+  const itemSpec = state.queue[selected];
+  state.queue.splice(selected,1);
+  commitPlacement(gx, gz, itemSpec);
+  selected = state.queue.length ? 0 : -1;
+
+  ghost.visible = false;
+  renderQueueUI();
+}
+
+// Shared by player placement and conveyor auto-drop.
+function commitPlacement(gx, gz, itemSpec){
+  const { w, color } = itemSpec;
+  const onZone = state.zoneGrid[gx][gz]===color;
+  const item = { gx, gz, w, color, slipX:0, slipZ:0, anchored:onZone };
+  state.items.push(item);
+  state.cells[gx][gz] = item;
+
+  const mesh = itemMesh(w, color);
+  mesh.position.set(off(gx)*CELL, 0.4 + mesh.userData.h/2, off(gz)*CELL);
+  mesh.scale.setScalar(0.01);                        // small pop-in
+  item.mesh = mesh;
+  boardGroup.add(mesh);
+  itemMeshes.push(item);
+
+  applyImpulse(off(gx), off(gz), w, 1);              // the "thud" of dropping something
+
+  let gained = leveragePoints(gx, gz, w);            // centre ~0, edges/corners pay
+  if(onZone){
+    state.anchors++;
+    gained *= 2;
+    flashBadge('anchored +'+gained, COLORS[color].css);
+  }
+  state.score += gained;
+  state.shipmentProgress += gained;                  // quota is filled with POINTS now
+  spawnScorePop(gx, gz, '+'+gained, onZone?COLORS[color].css:'#F2F2F5');
+
+  // zone progress — matched colour fills the cell, wrong colour just blocks it
+  if(state.zone){
+    const zc = state.zone.cells.find(c=>c.gx===gx && c.gz===gz);
+    if(zc){
+      if(onZone) zc.filled = true; else zc.occupied = true;
+      if(state.zone.cells.every(c=>c.filled)) clearZone();
+      else if(state.zone.cells.every(c=>c.filled||c.occupied)) expireZone();
+    }
+  }
+
+  // side order — 3 placements on the announced third, any colour, any weight
+  if(state.sideOrder && thirdOf(gx)===state.sideOrder.side){
+    state.sideOrder.progress++;
+    if(state.sideOrder.progress >= state.sideOrder.target){
+      state.score += CFG.SIDE_ORDER_BONUS;
+      state.shipmentProgress += CFG.SIDE_ORDER_BONUS;
+      flashBadge('side order complete +'+CFG.SIDE_ORDER_BONUS, COLORS.teal.css);
+      state.sideOrder = null;
+      updateSideOrderVisual();
+    }
+  }
+
+  state.placed++;
+  if(state.shipmentProgress >= state.shipmentQuota) completeShipment();
+
+  updateHUD();
+  if(boardFull()) gameOver('full');
+}
+
+function boardFull(){
+  for(let gx=0; gx<G; gx++) for(let gz=0; gz<G; gz++) if(!state.cells[gx][gz]) return false;
+  return true;
+}
+
+/* ==================================================================
+   SHIPMENTS  — the visible goal. Completing one cranes away every
+   anchored item on the board: big score, and the weight is gone.
+   ================================================================== */
+function completeShipment(){
+  const removed = [];
+  for(let i=state.items.length-1;i>=0;i--){
+    const it = state.items[i];
+    if(it.anchored){ removed.push(it); state.items.splice(i,1); state.cells[it.gx][it.gz]=null; }
+  }
+  let bonus = CFG.SHIPMENT_BONUS_BASE + state.shipmentN*CFG.SHIPMENT_BONUS_PER_N;
+  for(const it of removed){
+    bonus += it.w*10;
+    craneAway(it);
+    applyImpulse(off(it.gx), off(it.gz), it.w, -1);
+  }
+  // a shipped item might have been mid-zone — the zone cell is now empty again
+  if(state.zone){
+    for(const zc of state.zone.cells) if(!state.cells[zc.gx][zc.gz]) zc.filled = false;
+  }
+  state.score += bonus;
+  flashBadge(`SHIPMENT ${state.shipmentN} SHIPPED +${bonus}`, COLORS.violet.css);
+
+  state.shipmentN++;
+  state.shipmentQuota += CFG.SHIPMENT_QUOTA_GROWTH;
+  state.shipmentProgress = 0;
+  state.conveyorInterval = Math.max(CFG.CONVEYOR_MIN, state.conveyorInterval*CFG.CONVEYOR_SPEEDUP);
+  state.gustInterval = Math.max(CFG.GUST_INTERVAL_MIN, state.gustInterval*CFG.GUST_INTERVAL_SHRINK);
+  newSideOrder();
+  updateHUD();
+}
+
+/* ==================================================================
+   CRANE REMOVAL  — lightweight manual tween (lift + fade), no library.
+   ================================================================== */
+function craneAway(it){
+  const idx = itemMeshes.indexOf(it);
+  if(idx>=0) itemMeshes.splice(idx,1);
+  it.mesh.material.transparent = true;
+  state.flying.push({ mesh:it.mesh, t:0, dur:0.55, startY:it.mesh.position.y });
+}
+function updateFlying(dt){
+  for(let i=state.flying.length-1;i>=0;i--){
+    const f = state.flying[i];
+    f.t += dt;
+    const k = Math.min(1, f.t/f.dur);
+    f.mesh.position.y = f.startY + k*2.4;
+    f.mesh.material.opacity = 1-k;
+    f.mesh.scale.setScalar(Math.max(0.05, 1-k*0.6));
+    if(k>=1){ boardGroup.remove(f.mesh); state.flying.splice(i,1); }
+  }
+}
+
+/* ==================================================================
+   IMPULSE  — placing or removing weight kicks the pendulum's velocity,
+   not just its target. This is what makes a placement feel like a
+   "thud" and a shipment/zone clear feel like a swing of relief.
+   ================================================================== */
+function applyImpulse(offX, offZ, w, sign){
+  const len = Math.hypot(offX, offZ) || 0.0001;
+  const kick = CFG.IMPULSE_PER_WEIGHT * w * (len / C);
+  state.velX += sign * (offX/len) * kick;
+  state.velZ += sign * (offZ/len) * kick;
+}
+
+/* ==================================================================
+   WIND GUSTS  — external force, always announced CFG.GUST_WARN_TIME
+   seconds ahead (arrow + countdown + text). A gust is a velocity KICK
+   to the pendulum, never an instant angle jump, so anchored items are
+   unaffected and a counterweight placed in time genuinely helps.
+   ================================================================== */
+function randomWindDir(){ return WIND_DIRS[Math.floor(Math.random()*WIND_DIRS.length)]; }
+
+// Saturating growth: a flat/centred board tips from shipment ~2 on, and the
+// curve flattens hard toward a ceiling so later shipments stay survivable
+// with a real (multi-item) counterweight instead of demanding the impossible.
+function gustStrength(){
+  const n = Math.max(0, state.shipmentN-1);
+  return CFG.GUST_BASE + CFG.GUST_GROWTH * (1 - Math.exp(-CFG.GUST_RATE*n));
+}
+
+function applyWindImpulse(dir, strength){
+  state.velX += dir.x * strength;
+  state.velZ += dir.z * strength;
+}
+
+// Fairness: while a gust is pending, at least one queued item must have a
+// placement with extra safety margin — i.e. something heavy/placeable enough
+// to serve as a counterweight, or at least a placement that stays clearly safe.
+function ensureGustFairness(){
+  const ok = state.queue.some(q => bestPlacementAngle(q.w) <= CFG.T_TIP - CFG.GUST_FAIRNESS_MARGIN);
+  if(!ok && state.queue.length){
+    const idx = state.queue.length-1;
+    let w = state.queue[idx].w;
+    while(w>1 && bestPlacementAngle(w) > CFG.T_TIP-CFG.GUST_FAIRNESS_MARGIN) w--;
+    state.queue[idx] = { color:state.queue[idx].color, w };
+    renderQueueUI();
+  }
+}
+
+function updateGustUI(){
+  const banner = $('gustBanner'), arrowsEl = $('gustArrows');
+  if(!state.gust){ banner.classList.remove('show'); arrowsEl.innerHTML=''; return; }
+  const g = state.gust;
+  const names = g.dirs.map(d=>d.name);
+  $('gustText').textContent = g.dirs.length>1 ? `WIND ${names[0]} + ${names[1]}!` : `WIND ${names[0]}!`;
+  const remaining = CFG.GUST_WARN_TIME - g.t;
+  $('gustCountdown').textContent = remaining>0 ? remaining.toFixed(1)+'s' : 'NOW';
+  banner.classList.add('show');
+  arrowsEl.innerHTML = g.dirs.map((d,i)=>
+    (i===0 && g.fired1 && (g.dirs.length<2)) ? '' :
+    (i===1 && g.fired2) ? '' :
+    `<div class="gustArrow ${d.css}">${d.glyph}</div>`
+  ).join('');
+}
+
+function updateGusts(dt){
+  if(state.phase!=='play') return;
+
+  if(state.gust){
+    const g = state.gust;
+    g.t += dt;
+    if(!g.fired1 && g.t >= CFG.GUST_WARN_TIME){
+      applyWindImpulse(g.dirs[0], gustStrength());
+      g.fired1 = true;
+    }
+    if(g.fired1 && g.dirs.length>1 && !g.fired2 && g.t >= CFG.GUST_WARN_TIME+CFG.DOUBLE_GUST_GAP){
+      applyWindImpulse(g.dirs[1], gustStrength());
+      g.fired2 = true;
+    }
+    const done = g.fired1 && (g.dirs.length<2 || g.fired2);
+    if(done){
+      if(state.phase==='play') state.gustsSurvived++;
+      state.gust = null; state.gustCycleT = 0;
+    }
+    updateGustUI();
+    return;
+  }
+
+  state.gustCycleT += dt;
+  if(state.gustCycleT >= state.gustInterval - CFG.GUST_WARN_TIME){
+    const dirs = [randomWindDir()];
+    if(state.shipmentN >= CFG.DOUBLE_GUST_FROM_SHIPMENT && Math.random() < CFG.DOUBLE_GUST_CHANCE){
+      let d2 = randomWindDir();
+      while(d2.name===dirs[0].name) d2 = randomWindDir();
+      dirs.push(d2);
+    }
+    state.gust = { dirs, t:0, fired1:false, fired2:false };
+    ensureGustFairness();
+  }
+  updateGustUI();
+}
+
+/* ==================================================================
+   PER-FRAME SIMULATION
+   ================================================================== */
+function step(dt){
+  if(state.phase==='over') return;
+
+  updateConveyor(dt);
+  updateGusts(dt);
+  if(state.phase==='play' && !state.zone){
+    state.zoneRespawnT += dt;
+    if(state.zoneRespawnT >= CFG.ZONE_RESPAWN_DELAY) spawnZone();
+  }
+  if(sideOrderMesh) sideOrderMesh.material.opacity = 0.08 + 0.05*(0.5+0.5*Math.sin(performance.now()/500));
+
+  // 1) target tilt from the current physical centre of mass (pure, deterministic)
+  const t = computeTilt(state.items);
+  const rawMag = Math.hypot(t.cx*CFG.DEG_PER_CELL, t.cz*CFG.DEG_PER_CELL) || 1;
+  const clampScale = Math.min(1, CFG.MAX_ANGLE/rawMag);
+  const tgtX = t.cx*CFG.DEG_PER_CELL*clampScale;
+  const tgtZ = t.cz*CFG.DEG_PER_CELL*clampScale;
+
+  // 2) damped-spring pendulum toward that target — angular accel from "torque",
+  //    velocity, damping, plus a little ambient jitter so it never fully rests.
+  const jitter = ()=> (Math.random()*2-1) * CFG.MICRO_JITTER;
+  const accX = CFG.PEND_STIFFNESS*(tgtX-state.angleX) - CFG.PEND_DAMPING*state.velX + jitter();
+  const accZ = CFG.PEND_STIFFNESS*(tgtZ-state.angleZ) - CFG.PEND_DAMPING*state.velZ + jitter();
+  state.velX += accX*dt; state.velZ += accZ*dt;
+  state.angleX += state.velX*dt; state.angleZ += state.velZ*dt;
+
+  const mag = Math.hypot(state.angleX, state.angleZ);
+  const dir = mag>1e-5 ? {x:state.angleX/mag, z:state.angleZ/mag} : {x:0,z:0};
+  state.tiltMag = mag; state.tiltDirX = dir.x; state.tiltDirZ = dir.z;
+
+  if(state.phase==='play'){
+    state.maxTilt = Math.max(state.maxTilt, Math.min(mag, CFG.T_TIP));
+
+    // 3) slipping: unanchored items slide toward the low edge above T_SLIP
+    if(mag > CFG.T_SLIP){
+      const speed = CFG.SLIP_SPEED * (mag - CFG.T_SLIP) * dt;
+      for(const it of state.items){
+        if(it.anchored) continue;
+        it.slipX += dir.x*speed; it.slipZ += dir.z*speed;
+        const bx = off(it.gx)+it.slipX, bz = off(it.gz)+it.slipZ;
+        if(Math.abs(bx)>CFG.SLIP_MAX) it.slipX = Math.sign(bx)*CFG.SLIP_MAX - off(it.gx);
+        if(Math.abs(bz)>CFG.SLIP_MAX) it.slipZ = Math.sign(bz)*CFG.SLIP_MAX - off(it.gz);
+      }
+    }
+
+    // 4) perfect-balance window
+    if(mag < CFG.T_PERFECT){
+      state.perfAccum += dt;
+      if(state.perfAccum >= CFG.PERFECT_HOLD){
+        state.score += CFG.PERFECT_BONUS;
+        state.perfAccum = 0;
+        flashBadge('perfect balance +'+CFG.PERFECT_BONUS, COLORS.teal.css);
+        updateHUD();
+      }
+    }else{
+      state.perfAccum = 0;
+    }
+
+    // 5) tipping point
+    if(mag > CFG.T_TIP){ startFall(); }
+  }
+
+  applyBoardTilt(mag, dir);
+
+  for(const it of itemMeshes){
+    it.mesh.position.x = (off(it.gx)+it.slipX)*CELL;
+    it.mesh.position.z = (off(it.gz)+it.slipZ)*CELL;
+    const s = it.mesh.scale.x;
+    if(s<1) it.mesh.scale.setScalar(Math.min(1, s + dt*6));
+  }
+  updateFlying(dt);
+
+  if(state.phase==='falling') fall(dt);
+
+  updateMeter();
+  updateArrivingFill();
+}
+
+const _axis = new THREE.Vector3();
+const _q = new THREE.Quaternion();
+function applyBoardTilt(angleDeg, dir){
+  // rotate around the horizontal axis perpendicular to the CoM direction,
+  // so the edge under the CoM dips downward
+  const rad = THREE.MathUtils.degToRad(angleDeg) + (state._fallExtra||0);
+  if(rad<1e-5 && !state._fallExtra){ boardGroup.quaternion.identity(); return; }
+  _axis.set(dir.z, 0, -dir.x);          // tip the CoM (heavy) edge DOWNWARD
+  if(_axis.lengthSq()<1e-6) _axis.set(1,0,0);
+  _axis.normalize();
+  _q.setFromAxisAngle(_axis, rad);
+  boardGroup.quaternion.copy(_q);
+}
+
+function startFall(){
+  state.phase = 'falling';
+  state.fallT = 0;
+  state._fallDir = { x:state.tiltDirX, z:state.tiltDirZ };
+  ghost.visible = false;                               // don't leave a preview hanging mid-flip
+  document.getElementById('hint').textContent = '';
+}
+function fall(dt){
+  // slow-mo flip: keep rotating past the tipping point, then show the result
+  state.fallT += dt;
+  const slow = 0.35;                                   // slow-motion factor
+  state._fallExtra = (state._fallExtra||0) + dt*slow*2.2;
+  applyBoardTilt(CFG.T_TIP, state._fallDir);
+  // let unanchored items slide off fast for drama
+  for(const it of state.items){
+    it.slipX += state._fallDir.x * dt*slow*3;
+    it.slipZ += state._fallDir.z * dt*slow*3;
+  }
+  for(const it of itemMeshes){
+    it.mesh.position.x = (off(it.gx)+it.slipX)*CELL;
+    it.mesh.position.z = (off(it.gz)+it.slipZ)*CELL;
+  }
+  if(state.fallT > 1.6) gameOver('tip');
+}
+
+/* ==================================================================
+   HUD / DOM
+   ================================================================== */
+const $ = (id)=>document.getElementById(id);
+function updateHUD(){
+  $('scoreVal').textContent = state.score;
+  $('bestVal').textContent = state.score>bestScore ? 'new best!' : `best ${bestScore}`;
+  $('shipmentVal').textContent = `Shipment ${state.shipmentN} · ${state.shipmentProgress}/${state.shipmentQuota} ⭐`;
+  const so = $('sideOrderVal');
+  if(state.sideOrder){
+    so.style.display = '';
+    so.textContent = `Side order: ${state.sideOrder.progress}/${state.sideOrder.target} on the ${state.sideOrder.side.toUpperCase()}`;
+  }else{
+    so.style.display = 'none';
+  }
+}
+function updateMeter(){
+  const a = state.tiltMag;
+  const pct = Math.min(100, a/CFG.T_TIP*100);
+  $('meterNeedle').style.left = pct+'%';
+  $('meterFill').style.width = pct+'%';
+  const deg = $('degVal');
+  deg.textContent = a.toFixed(0)+'°';
+  deg.style.color = a>CFG.T_SLIP ? (a>CFG.T_TIP-2?'var(--danger)':'var(--gold)') : 'var(--muted)';
+}
+function updateArrivingFill(){
+  const bar = document.querySelector('#slots .arrive i');
+  if(bar) bar.style.width = Math.min(100, (state.conveyorT/state.conveyorInterval)*100)+'%';
+}
+function renderQueueUI(){
+  const el = $('slots'); el.innerHTML='';
+  for(let i=0;i<CFG.QUEUE_CAP;i++){
+    const o = state.queue[i];
+    const d = document.createElement('div');
+    const isWarn = !!(state.pendingDrop && i===0);
+    d.className = 'slot' + (o?(i===selected?' sel':''):' empty') + (isWarn?' warn':'');
+    if(o){
+      d.innerHTML =
+        `<span class="k">${i+1}</span>`+
+        `<span class="chip" style="background:${COLORS[o.color].css}"></span>`+
+        `<span class="w">weight <b>${o.w}</b></span>`;
+      d.onclick = ()=>{ selected=i; renderQueueUI(); };
+    }else if(i===state.queue.length && !state.incoming){
+      const pct = Math.min(100, (state.conveyorT/state.conveyorInterval)*100);
+      d.innerHTML =
+        `<span class="chip" style="background:#1c1f27"></span><span class="w">arriving</span>`+
+        `<div class="arrive"><i style="width:${pct}%"></i></div>`;
+    }else{
+      d.innerHTML = `<span class="chip" style="background:#1c1f27"></span><span class="w">—</span>`;
+    }
+    el.appendChild(d);
+  }
+}
+function flashBadge(txt, color){
+  const b = $('badge');
+  b.textContent = txt; b.style.color = color;
+  b.animate([{opacity:0,transform:'translate(-50%,-40%)'},
+             {opacity:1,transform:'translate(-50%,-55%)'},
+             {opacity:0,transform:'translate(-50%,-70%)'}],
+            {duration:1100, easing:'ease-out'});
+}
+
+function gameOver(reason){
+  state.phase = 'over';
+  const tipped = reason!=='full';
+  $('overTitle').textContent = tipped ? 'Tipping point' : 'Board full';
+  $('overSub').textContent = tipped ? 'Greed got the better of you.'
+                                    : 'No room left on deck.';
+  $('stItems').textContent = 'Shipment ' + state.shipmentN;
+  $('stTilt').textContent = state.maxTilt.toFixed(0)+'°';
+  $('stCombo').textContent = '⚓ ' + state.anchors;
+  $('stGusts').textContent = '🌊 ' + state.gustsSurvived;
+  $('stScore').textContent = state.score;
+
+  const isNewBest = state.score > bestScore;
+  if(isNewBest){ bestScore = state.score; localStorage.setItem(BEST_KEY, String(bestScore)); }
+  const stBest = $('stBest');
+  stBest.textContent = isNewBest ? 'new best score!' : `best ${bestScore}`;
+  stBest.style.color = isNewBest ? 'var(--teal)' : 'var(--muted)';
+
+  $('over').classList.add('show');
+}
+
+/* ==================================================================
+   INPUT  — touch (portrait, one finger) + mouse + keys 1-3
+   ================================================================== */
+raycaster = new THREE.Raycaster();
+pointer = new THREE.Vector2();
+
+function pickCell(clientX, clientY){
+  const r = canvas.getBoundingClientRect();
+  pointer.x = ((clientX-r.left)/r.width)*2 - 1;
+  pointer.y = -((clientY-r.top)/r.height)*2 + 1;
+  raycaster.setFromCamera(pointer, camera);
+  const hit = raycaster.intersectObject(board.pick, false)[0];
+  if(!hit) return null;
+  const local = boardGroup.worldToLocal(hit.point.clone());
+  const gx = Math.round(local.x/CELL + C);
+  const gz = Math.round(local.z/CELL + C);
+  if(gx<0||gx>=G||gz<0||gz>=G) return null;
+  return { gx, gz };
+}
+
+function showGhost(cell){
+  if(!cell || state.phase!=='play' || selected<0 || !state.queue[selected] || state.cells[cell.gx][cell.gz]){
+    ghost.visible=false; return;
+  }
+  const o = state.queue[selected];
+  const s = 0.55 + o.w*0.11, h = 0.35 + o.w*0.20;
+  ghost.scale.set(s,h,s);
+  ghost.position.set(off(cell.gx)*CELL, 0.4+h/2, off(cell.gz)*CELL);
+  const onZone = state.zoneGrid[cell.gx][cell.gz]===o.color;
+  ghost.material.color.setHex(onZone?COLORS[o.color].hex:0xffffff);
+  ghost.visible=true;
+}
+
+// Preview readout — "informed risk-taking": points this cell would pay,
+// plus the estimated resulting tilt, shown on hover (mouse) or hold (touch).
+function updatePreviewLabel(cell){
+  const el = $('previewLabel');
+  if(!cell || state.phase!=='play' || selected<0 || !state.queue[selected] || state.cells[cell.gx][cell.gz]){
+    el.style.display = 'none'; return;
+  }
+  const o = state.queue[selected];
+  const onZone = state.zoneGrid[cell.gx][cell.gz]===o.color;
+  const pts = leveragePoints(cell.gx, cell.gz, o.w) * (onZone?2:1);
+  const projected = computeTilt(state.items, {gx:cell.gx, gz:cell.gz, w:o.w}).angle;
+  const arrow = projected > state.tiltMag + 0.3 ? '▲' : (projected < state.tiltMag - 0.3 ? '▼' : '▪');
+  const p = screenPosFor(cell.gx, cell.gz, 1.1);
+  el.style.left = p.x+'px'; el.style.top = p.y+'px';
+  el.textContent = `+${pts} pts  ${arrow} ${projected.toFixed(0)}°`;
+  el.style.display = 'block';
+}
+
+let lastCell = null;
+canvas.addEventListener('pointermove', e=>{
+  lastCell = pickCell(e.clientX, e.clientY);
+  showGhost(lastCell);
+  updatePreviewLabel(lastCell);
+});
+canvas.addEventListener('pointerdown', e=>{
+  lastCell = pickCell(e.clientX, e.clientY);
+  showGhost(lastCell);
+  updatePreviewLabel(lastCell);
+});
+canvas.addEventListener('pointerup', e=>{
+  const cell = pickCell(e.clientX, e.clientY);
+  if(cell) placeAt(cell.gx, cell.gz);
+  ghost.visible = false;
+  updatePreviewLabel(null);
+});
+canvas.addEventListener('pointerleave', ()=>{
+  ghost.visible = false;
+  updatePreviewLabel(null);
+});
+window.addEventListener('keydown', e=>{
+  if(e.key==='1'||e.key==='2'||e.key==='3'){
+    const i = +e.key-1;
+    if(state.queue[i]){
+      selected=i; renderQueueUI();
+      showGhost(lastCell); updatePreviewLabel(lastCell);
+    }
+  }
+});
+
+/* ==================================================================
+   CAMERA FRAMING  — fill the width in portrait AND desktop
+   ================================================================== */
+function resize(){
+  const w = innerWidth, h = innerHeight;
+  renderer.setSize(w, h, false);
+  const aspect = w/h;
+
+  // steepen the camera toward top-down as the screen narrows (portrait) —
+  // 0 at square-or-wider, 1 at a narrow phone aspect (~1:2)
+  const portraitT = Math.min(1, Math.max(0, (1-aspect)/(1-0.5)));
+  const elev = CAM_ELEV_LANDSCAPE + (CAM_ELEV_PORTRAIT-CAM_ELEV_LANDSCAPE)*portraitT;
+  const horiz = CAM_DIST*Math.cos(elev), y = CAM_DIST*Math.sin(elev);
+  camera.position.set(horiz*Math.cos(CAM_AZIMUTH), y, horiz*Math.sin(CAM_AZIMUTH));
+  camera.lookAt(0, PIVOT_Y-0.3, 0);
+  camera.updateMatrixWorld(true);
+
+  const view = 9;                                   // base vertical world units
+  camera.left = -view*aspect/2; camera.right = view*aspect/2;
+  camera.top = view/2; camera.bottom = -view/2;
+  camera.zoom = 1; camera.updateProjectionMatrix();
+
+  // project the board footprint and zoom so it fills the horizontal view
+  const half = BOARD/2 + 0.4;
+  let maxX = 0;
+  for(const sx of [-half, half]) for(const sz of [-half, half]){
+    const v = new THREE.Vector3(sx, PIVOT_Y, sz).project(camera);
+    maxX = Math.max(maxX, Math.abs(v.x));
+  }
+  camera.zoom = 0.94 / maxX;                         // 0.94 = small margin
+  camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', resize);
+window.addEventListener('orientationchange', resize);
+// iOS Safari's address bar / dynamic toolbar can settle the layout a frame or two
+// AFTER load without firing a plain 'resize' event, leaving the very first zoom
+// calculation stale (computed against a viewport size that hadn't finished
+// settling yet). Re-run resize on the next couple of frames, and again whenever
+// visualViewport reports a change, to catch that.
+requestAnimationFrame(()=>{ resize(); requestAnimationFrame(resize); });
+if(window.visualViewport) window.visualViewport.addEventListener('resize', resize);
+
+/* ==================================================================
+   LOOP
+   ================================================================== */
+clock = new THREE.Clock();
+function tick(){
+  const dt = Math.min(clock.getDelta(), 0.05);
+  if(running) step(dt);
+  renderer.render(scene, camera);
+  requestAnimationFrame(tick);
+}
+
+/* ==================================================================
+   BOOT / RESTART
+   ================================================================== */
+function reset(){
+  if(itemMeshes) for(const it of itemMeshes) boardGroup.remove(it.mesh);
+  if(state && state.flying) for(const f of state.flying) boardGroup.remove(f.mesh);
+  state = newState();
+  boardGroup.quaternion.identity();
+  itemMeshes = [];
+
+  spawnZone();
+  newSideOrder();
+  state.queue = [makeItem(), makeItem(), makeItem()];
+  selected = 0;
+
+  renderQueueUI();
+  updateHUD(); updateMeter();
+  $('over').classList.remove('show');
+  $('hint').textContent = 'Pick an item, then tap a grid cell. Match the zone colour to anchor it.';
+  running = true;
+}
+$('again').onclick = reset;
+
+buildLights();
+buildStage();
+resize();
+reset();
+tick();
+
+/* ==================================================================
+   SELF-TEST  — deterministic sanity checks (open the console). Only
+   pure/read-only functions are exercised so this can't perturb play.
+   ================================================================== */
+(function selfTest(){
+  const near = (a,b,e=1e-6)=>Math.abs(a-b)<e;
+  const tests = [];
+  tests.push(computeTilt([]).angle===0);
+  tests.push(near(computeTilt([{gx:0,gz:C,w:3},{gx:G-1,gz:C,w:3}]).angle, 0));
+  const one = computeTilt([{gx:G-1,gz:C,w:4}]);
+  tests.push(one.cx>0 && one.cz===0 && one.angle>0);
+  tests.push(computeTilt([{gx:G-1,gz:C,w:5}]).angle > computeTilt([{gx:C+1,gz:C,w:1}]).angle);
+  const withBase = computeTilt([{gx:G-1,gz:C,w:3}]).cx;
+  tests.push(near(withBase, 3*off(G-1)/(3+CFG.BASE_MASS)));
+  // fresh board -> the safest cell for any weight is dead centre, angle 0
+  const spot = scanFreeCells(4).best;
+  tests.push(!!spot && spot.gx===3 && spot.gz===3 && near(spot.angle,0));
+  // leverage scoring: centre pays 0, farther pays more, corner matches the formula exactly
+  tests.push(leveragePoints(3,3,5)===0);
+  tests.push(leveragePoints(6,3,5) > leveragePoints(4,3,5));
+  tests.push(leveragePoints(6,6,1) === Math.round(1*Math.hypot(3,3)*CFG.LEVERAGE_MULT));
+  const ok = tests.every(Boolean);
+  console.log(`%cTIPPING POINT self-test: ${ok?'PASS':'FAIL'} (${tests.filter(Boolean).length}/${tests.length})`,
+    `color:${ok?'#2BE4C6':'#FF5C5C'};font-weight:700`);
+})();
+</script>
+</body>
+</html>
