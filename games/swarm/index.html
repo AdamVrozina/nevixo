@@ -83,6 +83,7 @@
   button.ghost{background:transparent; color:var(--muted); font-weight:500; border:1px solid var(--line)}
   button:disabled{opacity:.35; pointer-events:none}
   .adtag{font-size:11px; font-weight:500; letter-spacing:.6px; opacity:.8}
+  .if-ad,.has-ads .no-ad{display:none} .has-ads .if-ad{display:inline}
 
   .cards{display:flex; flex-direction:column; gap:10px; width:100%; max-width:300px}
   .upg{display:flex; align-items:center; gap:12px; background:var(--field); border:1px solid var(--line);
@@ -93,14 +94,6 @@
   .upg .nm{font-size:14px; font-weight:600}
   .upg .ds{font-size:12px; color:var(--muted)}
 
-  #admodal{position:fixed; inset:0; background:rgba(22,22,26,.92); z-index:10;
-    display:none; flex-direction:column; align-items:center; justify-content:center;
-    gap:14px; color:#fff; text-align:center; padding:24px}
-  #admodal .frame{width:min(90%,420px); aspect-ratio:16/9; border:2px dashed rgba(255,255,255,.4);
-    border-radius:16px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px}
-  #admodal h3{font-size:18px; font-weight:600}
-  #admodal small{color:rgba(255,255,255,.6); font-size:13px}
-  #adcount{font-size:30px; font-weight:700}
 
   footer{font-size:12px; color:var(--muted); max-width:480px; text-align:center; line-height:1.6}
   .hidden{display:none !important}
@@ -139,7 +132,7 @@
   <div class="panel hidden" id="levelup">
     <h2>Level up</h2>
     <div class="cards" id="cards"></div>
-    <button class="ghost" id="rerollBtn">▶ Watch ad to reroll <span class="adtag">AD</span></button>
+    <button class="ghost" id="rerollBtn"><span class="if-ad">▶ Watch ad to reroll <span class="adtag">AD</span></span><span class="no-ad">Reroll</span></button>
   </div>
 
   <div class="panel hidden" id="over">
@@ -149,22 +142,13 @@
       <div><b id="finalKills">0</b>kills</div>
       <div><b id="finalBest">0:00</b>best</div>
     </div>
-    <button class="reward" id="reviveBtn">▶ Watch ad to revive <span class="adtag">AD</span></button>
+    <button class="reward" id="reviveBtn"><span class="if-ad">▶ Watch ad to revive <span class="adtag">AD</span></span><span class="no-ad">Revive</span></button>
     <button id="againBtn">Play again</button>
     <button class="ghost" id="menuBtn">Back to Nevixo</button>
   </div>
 </div>
 
 <footer>Best time saves on this device.</footer>
-
-<div id="admodal">
-  <div class="frame">
-    <h3>AD PLACEHOLDER</h3>
-    <small id="adtype">Interstitial</small>
-    <div id="adcount">3</div>
-  </div>
-  <small>Real ads render here in production. Prototype simulates the wait.</small>
-</div>
 
 <script>
 (() => {
@@ -179,7 +163,6 @@
     over: document.getElementById('over'), finalTime: document.getElementById('finalTime'), finalKills: document.getElementById('finalKills'),
     finalBest: document.getElementById('finalBest'), reviveBtn: document.getElementById('reviveBtn'),
     againBtn: document.getElementById('againBtn'), menuBtn: document.getElementById('menuBtn'),
-    admodal: document.getElementById('admodal'), adcount: document.getElementById('adcount'), adtype: document.getElementById('adtype'),
     muteBtn: document.getElementById('muteBtn')
   };
 
@@ -242,24 +225,20 @@
   window.adsbygoogle = window.adsbygoogle || [];
   if (typeof adConfig === 'function') adConfig({ preloadAdBreaks: 'on' });
   const Ads = {
-    simulate(type, seconds, done){
-      ui.adtype.textContent = type; ui.admodal.style.display = 'flex';
-      let t = seconds; ui.adcount.textContent = t;
-      const iv = setInterval(() => { t--; ui.adcount.textContent = t;
-        if (t <= 0){ clearInterval(iv); ui.admodal.style.display = 'none'; done(); } }, 1000);
-    },
+    available(){ return typeof adBreak === 'function'; },
     interstitial(done){
-      if (typeof adBreak !== 'function') return this.simulate('Interstitial', 3, done);
+      if (!this.available()) return done();   // no ads: skip the break
       adBreak({ type: 'next', name: 'swarm-run', adBreakDone(){ track('ad_impression', { ad_type: 'interstitial' }); done(); } });
     },
     rewarded(done){
-      if (typeof adBreak !== 'function') return this.simulate('Rewarded video', 4, done);
+      if (!this.available()) return done();   // no ads: reward is free
       let r = false;
       adBreak({ type: 'reward', name: 'swarm-reward', beforeReward(s){ s(); },
         adViewed(){ r = true; track('ad_impression', { ad_type: 'rewarded' }); },
         adBreakDone(){ if (r) done(); } });
     }
   };
+  document.body.classList.toggle('has-ads', Ads.available());   // picks the button labels
 
   // --- Arena state ---
   let W = 0, H = 0, dpr = 1;

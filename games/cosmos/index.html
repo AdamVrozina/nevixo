@@ -80,14 +80,7 @@
   .hidden{display:none !important}
 
   .adtag{font-size:11px; font-weight:500; letter-spacing:.6px; opacity:.8}
-  #admodal{position:fixed; inset:0; background:rgba(22,22,26,.92); z-index:10;
-    display:none; flex-direction:column; align-items:center; justify-content:center;
-    gap:14px; color:#fff; text-align:center; padding:24px}
-  #admodal .frame{width:min(90%,420px); aspect-ratio:16/9; border:2px dashed rgba(255,255,255,.4);
-    border-radius:16px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px}
-  #admodal h3{font-size:18px; font-weight:600}
-  #admodal small{color:rgba(255,255,255,.6); font-size:13px}
-  #adcount{font-size:30px; font-weight:700}
+  .if-ad,.has-ads .no-ad{display:none} .has-ads .if-ad{display:inline}
 
   footer{font-size:12px; color:var(--muted); max-width:420px; text-align:center; line-height:1.6}
 </style>
@@ -120,7 +113,7 @@
   <div class="panel hidden" id="away">
     <h2>While you were away</h2>
     <p id="awayDetail"></p>
-    <button class="reward" id="doubleBtn">▶ Watch ad to double it <span class="adtag">AD</span></button>
+    <button class="reward" id="doubleBtn"><span class="if-ad">▶ Watch ad to double it <span class="adtag">AD</span></span><span class="no-ad">Double it</span></button>
     <button class="ghost" id="collectBtn">Collect</button>
   </div>
 
@@ -130,15 +123,6 @@
     <button id="shareBtn">Copy result to share</button>
   </div>
 </main>
-
-<div id="admodal">
-  <div class="frame">
-    <h3>AD PLACEHOLDER</h3>
-    <small id="adtype">Interstitial</small>
-    <div id="adcount">3</div>
-  </div>
-  <small>Real ads render here in production. Prototype simulates the wait.</small>
-</div>
 
 <script>
 (() => {
@@ -151,7 +135,6 @@
     away: document.getElementById('away'), awayDetail: document.getElementById('awayDetail'),
     doubleBtn: document.getElementById('doubleBtn'), collectBtn: document.getElementById('collectBtn'),
     complete: document.getElementById('complete'), completeDetail: document.getElementById('completeDetail'), shareBtn: document.getElementById('shareBtn'),
-    admodal: document.getElementById('admodal'), adcount: document.getElementById('adcount'), adtype: document.getElementById('adtype'),
     muteBtn: document.getElementById('muteBtn')
   };
 
@@ -200,21 +183,13 @@
   if (typeof adConfig === 'function') adConfig({ preloadAdBreaks: 'on' });
 
   const Ads = {
-    simulate(type, seconds, done){
-      ui.adtype.textContent = type;
-      ui.admodal.style.display = 'flex';
-      let t = seconds; ui.adcount.textContent = t;
-      const iv = setInterval(() => {
-        t--; ui.adcount.textContent = t;
-        if (t <= 0){ clearInterval(iv); ui.admodal.style.display = 'none'; done(); }
-      }, 1000);
-    },
+    available(){ return typeof adBreak === 'function'; },
     interstitial(done){
-      if (typeof adBreak !== 'function') return this.simulate('Interstitial', 3, done);
+      if (!this.available()) return done();   // no ads: skip the break
       adBreak({ type: 'next', name: 'cosmos-complete', adBreakDone(){ track('ad_impression', { ad_type: 'interstitial' }); done(); } });
     },
     rewarded(done){
-      if (typeof adBreak !== 'function') return this.simulate('Rewarded video', 4, done);
+      if (!this.available()) return done();   // no ads: reward is free
       let rewarded = false;
       adBreak({
         type: 'reward', name: 'cosmos-double-offline',
@@ -224,6 +199,7 @@
       });
     }
   };
+  document.body.classList.toggle('has-ads', Ads.available());   // picks the button labels
 
   // --- Stages & growth ---
   const STAGES = [
