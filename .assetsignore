@@ -1,0 +1,8 @@
+# Files Cloudflare must not publish (same syntax as .gitignore)
+.git
+.claude
+.gitignore
+.assetsignore
+wrangler.jsonc
+portals
+*.md

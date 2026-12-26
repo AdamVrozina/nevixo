@@ -5,6 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Nevixo · instant browser games</title>
 <meta name="description" content="Original browser games by Nevixo. No downloads, no sign-up. Press play.">
+<link rel="icon" type="image/svg+xml" href="/assets/nevixo-mark.svg">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Nevixo">
+<meta property="og:title" content="Nevixo · instant browser games">
+<meta property="og:description" content="Original browser games by Nevixo. No downloads, no sign-up. Press play.">
+<meta property="og:url" content="https://playnevixo.com/">
+<meta property="og:image" content="https://playnevixo.com/assets/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Nevixo: instant games, zero downloads">
+<meta name="twitter:card" content="summary_large_image">
 <script async src="https://www.googletagmanager.com/gtag/js?id=G-YK8LGZ2VRJ"></script>
 <script>
   window.dataLayer = window.dataLayer || [];
@@ -61,6 +72,7 @@
   .adslot{background:var(--panel); border:1px dashed var(--line); border-radius:12px;
     display:flex; align-items:center; justify-content:center; color:var(--muted);
     font-size:12px; letter-spacing:1px; height:96px; margin:8px 0 40px}
+  .adslot[hidden]{display:none}
 
   h2{font-size:22px; font-weight:600; margin-bottom:18px}
   .grid{display:grid; grid-template-columns:repeat(auto-fill,minmax(240px,1fr)); gap:18px; margin-bottom:56px}
@@ -119,7 +131,8 @@
     </div>
   </section>
 
-  <div class="adslot">AD PLACEHOLDER · RESPONSIVE LEADERBOARD</div>
+  <!-- Hidden until AdSense is approved: put the ad unit here and remove "hidden". -->
+  <div class="adslot" hidden>AD PLACEHOLDER · RESPONSIVE LEADERBOARD</div>
 
   <section id="games">
     <h2>All games</h2>
